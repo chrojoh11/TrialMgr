@@ -43,7 +43,6 @@ const beforeEntryLinks = (id: string) => [
   { label: 'Trial Team', href: `/dashboard/trials/${id}/team`, icon: UserPlus },
 ];
 const afterEntryLinks = (id: string) => [
-  { label: 'Close to Titles & Ribbons', href: `/dashboard/trials/${id}/title-watch`, icon: Trophy },
   { label: 'Trial-day Operations', href: `/dashboard/trials/${id}/operations`, icon: Siren },
   { label: 'Running Orders', href: `/dashboard/trials/${id}/running-order`, icon: ListOrdered },
   { label: 'Score Sheets', href: `/dashboard/trials/${id}/score-sheets`, icon: FileText },

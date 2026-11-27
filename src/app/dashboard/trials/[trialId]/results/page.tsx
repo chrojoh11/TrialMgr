@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
-import { Award, Printer } from 'lucide-react';
+import { Award, FileSpreadsheet, Printer } from 'lucide-react';
 import { PawLoader } from '@/components/ui/pawLoader';
 import MainLayout from '@/components/layout/mainLayout';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { rankSddaGameResults, rankSddaHighInTrial, rankSddaScentResults } from '@/lib/sdda/results';
+import { buildSddaPlacementWorkbook, type SddaPlacementRow } from '@/lib/sdda/placementWorkbook';
 import { getSddaTrialWorkspace, listSddaGameScoringRuns, listSddaScoringRuns, type SddaTrialWorkspace } from '@/lib/sdda/trialRepository';
 
 type ScentRun = Awaited<ReturnType<typeof listSddaScoringRuns>>[number];
@@ -44,24 +45,61 @@ export default function ResultsPage() {
       if (!day?.day_number || !entry?.dog_id) return [];
       return [{
         run, id: run.id, dogId: entry.dog_id, dayNumber: Number(day.day_number), level: run.level,
-        component: run.component, result: score?.result || '', score: score?.score == null ? null : Number(score.score),
+        component: run.component, stream: run.stream, result: score?.result || '', score: score?.score == null ? null : Number(score.score),
         timeSeconds: score?.time_seconds == null ? null : Number(score.time_seconds), runGroup: run.run_group,
       }];
     }));
-    const groups = new Map<number, typeof ranked>();
-    for (const result of ranked) groups.set(result.dayNumber, [...(groups.get(result.dayNumber) || []), result]);
-    return [...groups].sort(([left], [right]) => left - right);
+    const groups = new Map<string, typeof ranked>();
+    for (const result of ranked) {
+      const key = `${String(result.dayNumber).padStart(2, '0')}|${result.level}|${result.stream}`;
+      groups.set(key, [...(groups.get(key) || []), result]);
+    }
+    return [...groups].sort(([left], [right]) => left.localeCompare(right));
   }, [scentRuns]);
   const scored = scentRuns.filter((run)=>Boolean(first(run.sdda_scores))).length + gameRuns.filter((run)=>Boolean(first(run.sdda_game_scores))).length;
   const total = scentRuns.length + gameRuns.length;
 
+  const exportPlacements = () => {
+    if (!trial) return;
+    const rows: SddaPlacementRow[] = [];
+    for (const [key, runs] of scentGroups) {
+      const [dayText, level, component, stream] = key.split('|');
+      const ranked = rankSddaScentResults(runs.map((run) => {
+        const score = first(run.sdda_scores);
+        return { run, id: run.id, result: score?.result || '', score: score?.score == null ? null : Number(score.score), timeSeconds: score?.time_seconds == null ? null : Number(score.time_seconds), runGroup: run.run_group };
+      }));
+      for (const result of ranked) {
+        const entry = first(result.run.sdda_entries), dog = first(entry?.sdda_dogs), day = first(result.run.sdda_trial_days);
+        rows.push({ dayNumber: Number(dayText), trialDate: day?.trial_date, category: 'Scent', className: `${level} ${component}`, stream, placement: result.placement, dogName: dog?.call_name || dog?.registered_name || 'Unnamed dog', dogNumber: dog?.sdda_registration_number, handlerName: entry?.handler_name || '', result: 'Qualifying', score: result.score, timeSeconds: result.timeSeconds });
+      }
+    }
+    for (const [key, runs] of gameGroups) {
+      const [dayText, game] = key.split('|');
+      const ranked = rankSddaGameResults(runs.map((run) => {
+        const score = first(run.sdda_game_scores);
+        return { run, id: run.id, result: score?.result || '', timeSeconds: score?.time_seconds == null ? null : Number(score.time_seconds), entryType: run.entry_type };
+      }));
+      for (const result of ranked) {
+        const entry = first(result.run.sdda_entries), dog = first(entry?.sdda_dogs), day = first(result.run.sdda_trial_days);
+        rows.push({ dayNumber: Number(dayText), trialDate: day?.trial_date, category: 'Game', className: game, placement: result.placement, dogName: dog?.call_name || dog?.registered_name || 'Unnamed dog', dogNumber: dog?.sdda_registration_number, handlerName: entry?.handler_name || '', result: 'Pass', timeSeconds: result.timeSeconds });
+      }
+    }
+    const bytes = buildSddaPlacementWorkbook(trial.name, rows);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${trial.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'SDDA-trial'}-placements.xlsx`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
   return <MainLayout title="Results & placements" breadcrumbItems={[{label:'Trials',href:'/dashboard/trials'},{label:trial?.name||'Trial',href:`/dashboard/trials/${trialId}`},{label:'Results'}]}>
     <div className="space-y-5 print:bg-white">
-      <Card className="border-[#cbd9e5] bg-[#f8fafc]"><CardHeader><div className="flex flex-wrap items-start justify-between gap-4"><div><CardTitle className="flex items-center gap-2 font-serif text-3xl text-[#294f73]"><Award className="h-7 w-7" />{trial?.name || 'Trial results'}</CardTitle><CardDescription>Provisional placements use qualifying/pass results only. Scent: highest score, then fastest time. Games: fastest time. Exact ties share a place. FEO runs are not placed.</CardDescription></div><div className="flex items-center gap-2"><Badge className={scored===total&&total>0?'bg-blue-700 text-white':'bg-[#6688a6] text-white'}>{scored}/{total} scored</Badge><Button variant="outline" onClick={()=>window.print()}><Printer className="mr-2 h-4 w-4" />Print / Save PDF</Button></div></div></CardHeader></Card>
+      <Card className="border-[#cbd9e5] bg-[#f8fafc]"><CardHeader><div className="flex flex-wrap items-start justify-between gap-4"><div><CardTitle className="flex items-center gap-2 font-serif text-3xl text-[#294f73]"><Award className="h-7 w-7" />{trial?.name || 'Trial results'}</CardTitle><CardDescription>Provisional placements use qualifying/pass results only. Scent placements are separated by Amateur and Working, ranked by highest score and then fastest time. Elite has no stream. Games use fastest passing time. Exact ties share a place; FEO is excluded.</CardDescription></div><div className="flex flex-wrap items-center gap-2"><Badge className={scored===total&&total>0?'bg-blue-700 text-white':'bg-[#6688a6] text-white'}>{scored}/{total} scored</Badge><Button variant="outline" disabled={!total || scored !== total} onClick={exportPlacements}><FileSpreadsheet className="mr-2 h-4 w-4" />Export placement workbook</Button><Button variant="outline" onClick={()=>window.print()}><Printer className="mr-2 h-4 w-4" />Print / Save PDF</Button></div></div></CardHeader></Card>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {loading ? <div className="flex justify-center p-12"><PawLoader className="h-8 w-8 text-[#294f73]" /></div> : <>
-        <Card className="border-blue-300 bg-blue-50"><CardHeader><CardTitle className="font-serif text-2xl text-[#294f73]">High in Trial</CardTitle><CardDescription>Calculated separately for each trial day across Started, Advanced, and Excellent. Eligible teams must qualify in all three components. Amateur and Working are combined. Highest percentage of maximum score wins; percentage of maximum allowed time breaks a score tie.</CardDescription></CardHeader></Card>
-        {highInTrialGroups.map(([day,results])=><HighInTrialSection key={day} day={day} results={results}/>) }
+        <Card className="border-blue-300 bg-blue-50"><CardHeader><CardTitle className="font-serif text-2xl text-[#294f73]">Optional host awards</CardTitle><CardDescription>High-in-level calculations are planning aids for hosts who choose to offer an award. They are separated by day, level, and Amateur/Working stream under the placement rules. SDDA does not require hosts to offer these awards.</CardDescription></CardHeader></Card>
+        {highInTrialGroups.map(([key,results])=><HighInTrialSection key={key} groupKey={key} results={results}/>) }
         {!highInTrialGroups.length && total > 0 && <Card className="border-dashed"><CardContent className="p-6 text-center text-[#64748b]">No High in Trial team is eligible yet. A team appears after qualifying in Container, Interior, and Exterior on the same day and level.</CardContent></Card>}
         {scentGroups.map(([key,runs])=><ScentSection key={key} groupKey={key} runs={runs}/>) }
         {gameGroups.map(([key,runs])=><GameSection key={key} groupKey={key} runs={runs}/>) }
@@ -71,10 +109,11 @@ export default function ResultsPage() {
   </MainLayout>;
 }
 
-function HighInTrialSection({day,results}:{day:number;results:ReturnType<typeof rankSddaHighInTrial<{
-  run:ScentRun;id:string;dogId:string;dayNumber:number;level:string;component:string;result:string;score:number|null;timeSeconds:number|null;runGroup:string;
+function HighInTrialSection({groupKey,results}:{groupKey:string;results:ReturnType<typeof rankSddaHighInTrial<{
+  run:ScentRun;id:string;dogId:string;dayNumber:number;level:string;component:string;stream:string;result:string;score:number|null;timeSeconds:number|null;runGroup:string;
 }>>}) {
-  return <ResultCard title={`Day ${day} · High in Trial`} description={`${results.length} eligible team${results.length===1?'':'s'} · Amateur and Working combined`}>
+  const [day, level, stream] = groupKey.split('|');
+  return <ResultCard title={`Day ${Number(day)} · ${level} · ${stream} high score`} description={`${results.length} eligible team${results.length===1?'':'s'} · optional host award`}>
     <div className="grid min-w-[760px] grid-cols-[65px_1.4fr_110px_120px_120px_130px] gap-2 bg-[#dbeafe] px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-[#334155]"><span>Place</span><span>Team</span><span>Level</span><span>Total score</span><span>Score %</span><span>Time (seconds)</span></div>
     {results.map((result)=>{const representative=result.runs[0].run,entry=first(representative.sdda_entries),dog=first(entry?.sdda_dogs);return <div key={`${result.dayNumber}-${result.level}-${result.dogId}`} className="grid min-w-[760px] grid-cols-[65px_1.4fr_110px_120px_120px_130px] gap-2 border-t px-3 py-3 text-sm"><b className="text-[#294f73]">{result.placement}{ordinal(result.placement)}</b><span><strong>{dog?.call_name||dog?.registered_name||'Unnamed dog'}</strong><small className="block text-[#64748b]">{entry?.handler_name}</small></span><span>{result.level}</span><span>{result.totalScore}/{result.maximumScore}</span><span>{formatPercentage(result.scorePercentage)}</span><span>{formatSeconds(result.totalTimeSeconds)}</span></div>;})}
   </ResultCard>;

@@ -14,8 +14,8 @@ SDDA TrialDesk is a secretary application for Sporting Detection Dogs Associatio
 - Component-specific move-ups
 - Official component-specific score-sheet PDF mapping
 - Official SDDA Trial Workbook export
-- Title Watch using the latest public SDDA dog-history workbook
-- Competitor-reported, explicitly unverified Gold-count snapshots
+- Rule-compliant Scent and Games placements with printable/PDF and Excel posting exports
+- Registry-backed Amateur/Working eligibility checks without competitor-reported title calculations
 - Financial ledger, mailing-list export, backups, and permanent audit records
 
 ## Architecture and database safety

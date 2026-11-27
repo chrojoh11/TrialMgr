@@ -449,7 +449,6 @@ export default function SddaTrialWorkspacePage() {
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/score-sheets`)}><FileText className="mr-2 h-4 w-4" />Print score sheets</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/scoring`)}><ClipboardList className="mr-2 h-4 w-4" />Enter scores</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/results`)}><Trophy className="mr-2 h-4 w-4" />Results</Button>
-          <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/title-watch`)}><Trophy className="mr-2 h-4 w-4" />Close to Titles & Ribbons</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/workbook`)}><FileSpreadsheet className="mr-2 h-4 w-4" />Official workbook</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/financials`)}><CircleDollarSign className="mr-2 h-4 w-4" />Finances</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/activity`)}><Activity className="mr-2 h-4 w-4" />Activity journal</Button>
@@ -514,7 +513,6 @@ function WorkflowStrip({ trialId, trialStatus, setupReady, workflow }: {
     { label: 'Score Sheets', href: `/dashboard/trials/${trialId}/score-sheets`, ready: allOrdered, detail: allOrdered ? 'Ready to print' : 'Order runs first' },
     { label: 'Score Entry', href: `/dashboard/trials/${trialId}/scoring`, ready: allScored, detail: workflow.requiredScores ? `${workflow.scored}/${workflow.requiredScores} scored` : 'No scoring runs' },
     { label: 'Results', href: `/dashboard/trials/${trialId}/results`, ready: allScored, detail: allScored ? 'Ready to review' : 'Scores incomplete' },
-    { label: 'Titles & Ribbons', href: `/dashboard/trials/${trialId}/title-watch`, ready: workflow.accepted > 0, detail: workflow.accepted > 0 ? 'Plan maximum ribbons' : 'No accepted entries' },
     { label: 'Workbook', href: `/dashboard/trials/${trialId}/workbook`, ready: allScored, detail: allScored ? 'Ready to export' : 'Scores incomplete' },
     { label: 'Closeout', href: `/dashboard/trials/${trialId}/closeout`, ready: trialStatus === 'completed', detail: trialStatus === 'completed' ? 'Completed' : 'Final review' },
   ];
@@ -529,7 +527,6 @@ function OperationalSummary({ trialId, workflow, reactiveTeamNames }: { trialId:
     { label: 'Reactive teams', value: reactiveTeamNames.length ? `${workflow.reactive} entr${workflow.reactive === 1 ? 'y' : 'ies'} flagged: ${reactiveTeamNames.join('; ')}` : 'No entries flagged', attention: workflow.reactive > 0, href: `/dashboard/trials/${trialId}/running-order#reactive-alerts` },
     { label: 'Score completion', value: `${workflow.scored}/${workflow.requiredScores} required runs scored`, attention: workflow.requiredScores > workflow.scored, href: `/dashboard/trials/${trialId}/scoring` },
     { label: 'Outstanding entry balances', value: money, attention: workflow.outstandingCents > 0, href: `/dashboard/trials/${trialId}/financials` },
-    { label: 'Close to Titles & Ribbon Planning', value: 'See possible titles and the maximum ribbons to prepare', attention: false, href: `/dashboard/trials/${trialId}/title-watch` },
   ];
   return <Card><CardHeader><CardTitle>Secretary operational summary</CardTitle><CardDescription>Items that may need attention before or during the trial.</CardDescription></CardHeader><CardContent className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{items.map((item) => <Link key={item.label} href={item.href} className={`rounded-lg border p-4 transition hover:shadow-sm ${item.attention ? 'border-sky-300 bg-sky-50' : 'border-blue-200 bg-blue-50'}`}><div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-[#294f73]">{item.label}</p><p className="mt-1 text-sm text-gray-700">{item.value}</p></div>{item.attention ? <AlertTriangle className="h-5 w-5 shrink-0 text-sky-700" /> : <Check className="h-5 w-5 shrink-0 text-blue-700" />}</div></Link>)}</CardContent></Card>;
 }

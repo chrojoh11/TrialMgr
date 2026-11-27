@@ -20,12 +20,14 @@ export type SddaHighInTrialCandidate = SddaScentResultCandidate & {
   dayNumber: number;
   level: string;
   component: string;
+  stream: string;
 };
 
 export type SddaHighInTrialResult<T> = {
   dogId: string;
   dayNumber: number;
   level: string;
+  stream: string;
   runs: T[];
   totalScore: number;
   maximumScore: number;
@@ -56,14 +58,15 @@ const HIGH_IN_TRIAL_LIMITS: Record<string, Record<string, { maximumScore: number
 
 /**
  * Rank SDDA High in Trial teams. A team must qualify in Container, Interior,
- * and Exterior at the same level and trial day. Amateur and Working runs are
- * combined; FEO and Elite runs are not eligible.
+ * and Exterior at the same level, stream and trial day. Amateur and Working
+ * placements are separate under SDDA Rule Book v5.1. FEO and Elite runs are
+ * not eligible for this optional host award.
  */
 export function rankSddaHighInTrial<T extends SddaHighInTrialCandidate>(rows: T[]): SddaHighInTrialResult<T>[] {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     if (!HIGH_IN_TRIAL_LIMITS[row.level] || row.runGroup.toLowerCase() === 'feo') continue;
-    const key = `${row.dayNumber}|${row.level}|${row.dogId}`;
+    const key = `${row.dayNumber}|${row.level}|${row.stream}|${row.dogId}`;
     groups.set(key, [...(groups.get(key) || []), row]);
   }
 
@@ -84,6 +87,7 @@ export function rankSddaHighInTrial<T extends SddaHighInTrialCandidate>(rows: T[
       dogId: sample.dogId,
       dayNumber: sample.dayNumber,
       level: sample.level,
+      stream: sample.stream,
       runs: completeRuns,
       totalScore,
       maximumScore,
@@ -94,19 +98,22 @@ export function rankSddaHighInTrial<T extends SddaHighInTrialCandidate>(rows: T[
     });
   }
 
-  const byDay = new Map<number, typeof eligible>();
-  for (const row of eligible) byDay.set(row.dayNumber, [...(byDay.get(row.dayNumber) || []), row]);
+  const byAward = new Map<string, typeof eligible>();
+  for (const row of eligible) {
+    const key = `${row.dayNumber}|${row.level}|${row.stream}`;
+    byAward.set(key, [...(byAward.get(key) || []), row]);
+  }
   const ranked: SddaHighInTrialResult<T>[] = [];
-  for (const dayNumber of [...byDay.keys()].sort((left, right) => left - right)) {
-    const dayRows = byDay.get(dayNumber)!;
-    dayRows.sort((left, right) =>
+  for (const key of [...byAward.keys()].sort()) {
+    const awardRows = byAward.get(key)!;
+    awardRows.sort((left, right) =>
       (right.scorePercentage - left.scorePercentage) ||
       (left.timePercentage - right.timePercentage) ||
       left.dogId.localeCompare(right.dogId),
     );
     let previous: (typeof eligible)[number] | null = null;
     let previousRank = 0;
-    dayRows.forEach((row, index) => {
+    awardRows.forEach((row, index) => {
       const tied = previous !== null && row.scorePercentage === previous.scorePercentage && row.timePercentage === previous.timePercentage;
       const placement = tied ? previousRank : index + 1;
       previous = row;
