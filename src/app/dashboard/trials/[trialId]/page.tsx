@@ -1,4 +1,7 @@
 'use client';
+import EventImport from '../EventImport';
+import PremiumReview from '../PremiumReview';
+import { assignedKeys, matchDraftNumbers } from '@/lib/sdda/eventImport';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -19,7 +22,8 @@ import { formatSddaTrialStatus } from '@/lib/sdda/trialSetup';
 import { acceptedEntryChargeCents, financialBalanceDelta } from '@/lib/sdda/financialSummary';
 import { findSddaScheduleConflicts } from '@/lib/sdda/runningOrder';
 import { listSddaFinancialTransactions } from '@/lib/sdda/operationsRepository';
-import { gameOfferingKey, getSddaTrialWorkspace, listActiveSddaJudges, listSddaEntries, listSddaGameScoringRuns, listSddaScoringRuns, saveSddaGameOfferings, saveSddaTrialDayDetails, saveSddaTrialEntrySchedule, saveSddaTrialOfferings, saveSddaTrialPricing, saveSddaTrialPublicDetails, saveSddaTrialVolunteerOptions, SDDA_GAME_TYPES, setSddaTrialDayEntriesOpen, setSddaTrialEntryStatus, type SddaJudge, type SddaTrialWorkspace } from '@/lib/sdda/trialRepository';
+import { outstanding } from '@/lib/sdda/hostReview';
+import { listSddaChecklistItems, gameOfferingKey, getSddaTrialWorkspace, listActiveSddaJudges, listSddaEntries, listSddaGameScoringRuns, listSddaScoringRuns, saveSddaGameOfferings, saveSddaTrialDayDetails, saveSddaTrialEntrySchedule, saveSddaTrialOfferings, saveSddaTrialPricing, saveSddaTrialPublicDetails, saveSddaTrialVolunteerOptions, SDDA_GAME_TYPES, setSddaTrialDayEntriesOpen, setSddaTrialEntryStatus, type SddaJudge, type SddaTrialWorkspace } from '@/lib/sdda/trialRepository';
 
 const scentElementKey = (trialDayId: string, level: string, component: string) => `${trialDayId}|${level}|${component}`;
 const firstRelation = <T,>(value: T | T[] | null | undefined): T | null => Array.isArray(value) ? value[0] || null : value || null;
@@ -85,7 +89,7 @@ export default function SddaTrialWorkspacePage() {
   const [workflow, setWorkflow] = useState({ entries: 0, received: 0, accepted: 0, waitlisted: 0, rejected: 0, reactive: 0, runs: 0, ordered: 0, scored: 0, requiredScores: 0, conflicts: 0, outstandingCents: 0 });
   const [reactiveTeamNames, setReactiveTeamNames] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (section: 'all'|'pricing'|'offerings'|'day'|'details'|'status'='all', savedDay?:string) => {
     try {
       setLoading(true);
       setError(null);
@@ -101,6 +105,7 @@ export default function SddaTrialWorkspacePage() {
       setJudges(activeJudges);
       workspace.sdda_trial_days.sort((a, b) => a.day_number - b.day_number);
       setTrial(workspace);
+      if (section==='all'||section==='offerings') {
       const normalizedScent = new Set<string>();
       workspace.sdda_trial_offerings.forEach((item) => {
         const streams = item.level === 'Elite' ? (['Amateur'] as const) : SDDA_STREAMS;
@@ -119,11 +124,26 @@ export default function SddaTrialWorkspacePage() {
         sdda_trial_number: item.sdda_trial_number || null, judge_name: item.judge_name, capacity: item.capacity, entry_fee_cents: item.entry_fee_cents, feo_fee_cents: item.feo_fee_cents, feo_allowed: item.feo_allowed || false,
       }])));
       setGameConfigurationDirty(false);
+      }
+      if (section==='all'||section==='pricing'||section==='offerings') {
       setPricing({ componentFee: workspace.scent_component_fee_cents ? (workspace.scent_component_fee_cents / 100).toFixed(2) : '', threeComponentFee: workspace.scent_three_component_fee_cents ? (workspace.scent_three_component_fee_cents / 100).toFixed(2) : '', eliteFee: workspace.elite_fee_cents ? (workspace.elite_fee_cents / 100).toFixed(2) : '' });
       setPricingDirty(false);
-      setDayDetails(Object.fromEntries(workspace.sdda_trial_days.map((day) => [day.id, { trialDate: day.trial_date, trialNumber: day.sdda_trial_number || '', judgeName: day.judge_name || '' }])));
+      }
+      if (section==='all'||section==='day') {
+        let defaults:Record<string,string>={};
+        if(section==='all' && workspace.status==='draft') {
+          try { defaults=JSON.parse(sessionStorage.getItem('sdda-numbers:'+trialId)||'{}')||{}; } catch {}
+        }
+        setDayDetails(current=>Object.fromEntries(workspace.sdda_trial_days.map(day=>{
+          if(section==='day' && day.id!==savedDay && current[day.id])return [day.id,current[day.id]];
+          const suggestion=defaults[day.trial_date];
+          return [day.id,{trialDate:day.trial_date,trialNumber:day.sdda_trial_number||(/^\d{1,10}$/.test(suggestion)?suggestion:''),judgeName:day.judge_name||''}];
+        })));
+      }
+      if(section==='all'||section==='details'){
       setPublicDetails({ secretaryName: workspace.secretary_name || '', secretaryEmail: workspace.secretary_email || '', secretaryPhone: workspace.secretary_phone || '', paymentInstructions: workspace.payment_instructions || '', cancellationPolicy: workspace.cancellation_policy || '', additionalEntryTerms: workspace.additional_entry_terms || '', generalOpenAt: localDateTimeInput(workspace.general_entry_open_at, workspace.timezone), closeAt: localDateTimeInput(workspace.entry_close_at, workspace.timezone), timeZone: currentPermanentTimeZone(workspace.timezone || 'Etc/GMT+6') });
       setVolunteerOptions({ enabled: workspace.volunteer_section_enabled || false, tasks: workspace.volunteer_tasks || [] });
+      }
       const accepted = roster.filter((entry) => entry.confirmation_status === 'accepted').length;
       const scentRequired = scentRuns.filter((run) => run.run_group !== 'FEO');
       const gamesRequired = gameRuns.filter((run) => run.entry_type !== 'FEO');
@@ -298,7 +318,7 @@ export default function SddaTrialWorkspacePage() {
         threeComponentFeeCents: Math.round(Number(pricing.threeComponentFee || 0) * 100),
         eliteFeeCents: Math.round(Number(pricing.eliteFee || 0) * 100),
       });
-      await load(); setSaved(true);
+      await load('pricing'); setSaved(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to save Scent entry pricing.');
     } finally { setSavingPricing(false); }
@@ -316,7 +336,7 @@ export default function SddaTrialWorkspacePage() {
         threeComponentFeeCents: Math.round(Number(pricing.threeComponentFee || 0) * 100),
         eliteFeeCents: Math.round(Number(pricing.eliteFee || 0) * 100),
       });
-      await load(); setSaved(true);
+      await load('offerings'); setSaved(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to save SDDA offerings.');
     } finally { setSaving(false); }
@@ -333,8 +353,15 @@ export default function SddaTrialWorkspacePage() {
     if (status === 'entries_open' && !dayAssignmentsComplete && !window.confirm('One or more SDDA trial numbers or judges are still pending. You can add them later. Open entries now?')) return;
     try {
       setChangingEntryStatus(true); setError(null); setSaved(false);
+      if (status === 'entries_open') {
+        const missing = outstanding(await listSddaChecklistItems(getSupabaseBrowser(), trial.id));
+        if (missing.length) {
+          setError('Complete these items in Trial-day Operations before opening entries — ' + missing.join(', '));
+          return;
+        }
+      }
       await setSddaTrialEntryStatus(getSupabaseBrowser(), trial.id, status);
-      await load();
+      await load('status');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to change entry status.');
     } finally { setChangingEntryStatus(false); }
@@ -346,7 +373,8 @@ export default function SddaTrialWorkspacePage() {
       const details = dayDetails[dayId];
       if (!details?.trialDate) throw new Error('Choose a date for this trial day.');
       await saveSddaTrialDayDetails(getSupabaseBrowser(), dayId, details);
-      await load(); setSaved(true);
+      try { const key='sdda-numbers:'+trialId; const pending=JSON.parse(sessionStorage.getItem(key)||'{}'); if(pending){delete pending[details.trialDate]; if(Object.keys(pending).length)sessionStorage.setItem(key,JSON.stringify(pending));else sessionStorage.removeItem(key);} } catch {}
+      await load('day', dayId); setSaved(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to save trial day details.');
     } finally { setSavingDay(null); }
@@ -368,7 +396,7 @@ export default function SddaTrialWorkspacePage() {
           publicDetails.timeZone,
         );
       }
-      await load(); setSaved(true);
+      await load('details'); setSaved(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to save competitor-facing details.');
     } finally { setSavingPublicDetails(false); }
@@ -393,7 +421,7 @@ export default function SddaTrialWorkspacePage() {
       setChangingDayId(dayId);
       setError(null);
       await setSddaTrialDayEntriesOpen(getSupabaseBrowser(), dayId, open);
-      await load();
+      await load('status');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to change this day’s entry status.');
     } finally {
@@ -433,6 +461,53 @@ export default function SddaTrialWorkspacePage() {
           <div><Label htmlFor="secretary-email">Secretary email</Label><Input id="secretary-email" type="email" className="mt-1 bg-white" value={publicDetails.secretaryEmail} onChange={(event) => setPublicDetails((current) => ({ ...current, secretaryEmail: event.target.value }))} /></div>
           <div><Label htmlFor="secretary-phone">Secretary phone</Label><Input id="secretary-phone" className="mt-1 bg-white" value={publicDetails.secretaryPhone} onChange={(event) => setPublicDetails((current) => ({ ...current, secretaryPhone: event.target.value }))} /></div>
         </div><div className="grid gap-4 rounded-md border border-[#cbd9e5] bg-[#f1f5f9] p-4 md:grid-cols-2"><div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2"><div><p className="text-sm font-semibold text-[#294f73]">Current public-entry state</p><p className="text-sm text-gray-600">{entrySchedule.label} · Times shown in {timeZoneLabel(trial.timezone)}</p></div><Badge variant={entrySchedule.accepting ? 'default' : 'outline'}>{entrySchedule.accepting ? 'Accepting public entries' : 'Not accepting public entries'}</Badge></div><div className="md:col-span-2"><Label htmlFor="trial-timezone">Trial time zone</Label><select id="trial-timezone" className="mt-1 w-full rounded-md border border-input bg-white px-3 py-2 text-sm" value={publicDetails.timeZone} onChange={(event) => setPublicDetails((current) => ({ ...current, timeZone: event.target.value }))}>{CANADIAN_TIME_ZONES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><p className="mt-1 text-xs text-gray-600">Opening and closing times are interpreted in the selected trial time. Mountain and Pacific use the permanent 2026 offsets.</p></div><div><Label htmlFor="general-open-at">General entries open — trial local time</Label><Input id="general-open-at" type="datetime-local" className="mt-1 bg-white" value={publicDetails.generalOpenAt} onChange={(event) => setPublicDetails((current) => ({ ...current, generalOpenAt: event.target.value }))} /><p className="mt-1 text-xs text-gray-600">Verified registered participants automatically open three days earlier.{trial.entry_open_at ? ` Calculated opening: ${trialLocalDisplay(trial.entry_open_at, trial.timezone)}.` : ''}</p></div><div><Label htmlFor="entry-close-at">Public entries close — trial local time</Label><Input id="entry-close-at" type="datetime-local" className="mt-1 bg-white" value={publicDetails.closeAt} onChange={(event) => setPublicDetails((current) => ({ ...current, closeAt: event.target.value }))} /><p className="mt-1 text-xs text-gray-600">Secretary entry and editing remain available outside this public window.</p></div></div><div><Label htmlFor="payment-instructions">Payment instructions</Label><textarea id="payment-instructions" rows={4} className="mt-1 w-full rounded-md border border-input bg-white px-3 py-2 text-sm" placeholder="When to pay, accepted method, address, deadline, and reference information" value={publicDetails.paymentInstructions} onChange={(event) => setPublicDetails((current) => ({ ...current, paymentInstructions: event.target.value }))} /></div><div><Label htmlFor="cancellation-policy">Cancellation and refund policy</Label><textarea id="cancellation-policy" rows={4} className="mt-1 w-full rounded-md border border-input bg-white px-3 py-2 text-sm" value={publicDetails.cancellationPolicy} onChange={(event) => setPublicDetails((current) => ({ ...current, cancellationPolicy: event.target.value }))} /></div><div><Label htmlFor="additional-entry-terms">Additional entry acknowledgement (optional)</Label><textarea id="additional-entry-terms" rows={5} className="mt-1 w-full rounded-md border border-input bg-white px-3 py-2 text-sm" placeholder="Optional host-specific facility rule, media release, volunteer note, or other condition competitors must acknowledge." value={publicDetails.additionalEntryTerms} onChange={(event) => setPublicDetails((current) => ({ ...current, additionalEntryTerms: event.target.value }))} /><p className="mt-1 text-xs text-gray-600">Shown with the SDDA declaration and covered by the required acknowledgement. Leave blank when the trial has no additional terms.</p></div><div className="rounded-md border border-[#cbd9e5] bg-white p-4"><label className="flex items-center gap-3 font-semibold"><input type="checkbox" checked={volunteerOptions.enabled} onChange={(event) => setVolunteerOptions((current) => ({ ...current, enabled: event.target.checked }))} />Show volunteer section on the entry form</label><p className="mt-1 text-xs text-gray-600">Entrants may select more than one task. Hiding or changing this list does not erase earlier responses.</p><div className="mt-4 flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setVolunteerOptions((current) => ({ ...current, tasks: [...new Set([...current.tasks, ...DEFAULT_VOLUNTEER_TASKS])] }))}>Select all standard</Button><Button type="button" size="sm" variant="outline" onClick={() => setVolunteerOptions((current) => ({ ...current, tasks: [] }))}>Clear all</Button></div><div className="mt-3 grid gap-2 sm:grid-cols-2">{DEFAULT_VOLUNTEER_TASKS.map((task) => <label key={task} className="flex items-center gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={volunteerOptions.tasks.includes(task)} onChange={() => setVolunteerOptions((current) => ({ ...current, tasks: current.tasks.includes(task) ? current.tasks.filter((item) => item !== task) : [...current.tasks, task] }))} />{task}</label>)}</div>{volunteerOptions.tasks.filter((task) => !DEFAULT_VOLUNTEER_TASKS.includes(task)).map((task) => <div key={task} className="mt-2 flex items-center justify-between rounded border p-2 text-sm"><span>{task}</span><button type="button" className="font-semibold text-red-700" onClick={() => setVolunteerOptions((current) => ({ ...current, tasks: current.tasks.filter((item) => item !== task) }))}>Remove</button></div>)}<div className="mt-3 flex gap-2"><Input value={customVolunteerTask} placeholder="Add a custom task" onChange={(event) => setCustomVolunteerTask(event.target.value)} /><Button type="button" variant="outline" onClick={() => { const task = customVolunteerTask.trim(); if (!task) return; setVolunteerOptions((current) => ({ ...current, tasks: current.tasks.some((item) => item.toLowerCase() === task.toLowerCase()) ? current.tasks : [...current.tasks, task] })); setCustomVolunteerTask(''); }}>Add</Button></div>{volunteerOptions.enabled && !volunteerOptions.tasks.length && <p className="mt-2 text-sm font-semibold text-amber-700">Choose at least one task or the volunteer section will stay hidden.</p>}</div><Button type="button" variant="outline" disabled={savingPublicDetails} onClick={() => void savePublicDetails()}>{savingPublicDetails ? <PawLoader className="mr-2 h-4 w-4" /> : <Save className="mr-2 h-4 w-4" />}Save public details &amp; entry schedule</Button></CardContent></Card>
+        {trial.status === 'draft' && <>
+          {hasScent && <PremiumReview mode="fees" apply={(key,value)=>{
+            if (key !== 'componentFee' && key !== 'threeComponentFee' && key !== 'eliteFee') return;
+            if (pricing[key]) throw Error('Already filled. Review the current fee in Scent entry pricing.');
+            updatePricing(key,value);
+          }}/>}
+          <PremiumReview mode="terms" apply={(key,value)=>{
+            if (key !== 'paymentInstructions' && key !== 'cancellationPolicy' && key !== 'additionalEntryTerms') return;
+            if (publicDetails[key].trim()) throw Error('Already filled. Review the current text in competitor details.');
+            setPublicDetails(current=>({...current,[key]:value})); setSaved(false);
+          }}/>
+        </>}
+        {trial.status==='draft' && trial.sdda_trial_days.some(d=>!d.sdda_trial_number && dayDetails[d.id]?.trialNumber) && <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3">Review the unsaved default trial numbers and save each day separately. Confirm the judges against the premium.</p>}
+        {trial.status === 'draft' && <EventImport draftId={trial.id} useCalendar={rows=>{
+          if (saving || loading || savingDay) throw Error('Finish saving before importing.');
+          const changes = matchDraftNumbers(rows,trial.sdda_trial_days,dayDetails);
+          if (!Object.keys(changes).length) return 'Those numbers are already filled.';
+          const next = {...dayDetails};
+          for (const [id,trialNumber] of Object.entries(changes)) next[id]={...next[id],trialNumber};
+          setDayDetails(next);
+          setSaved(false);
+          return 'Filled '+Object.keys(changes).length+' blank default numbers. Verify the location and save each day below.';
+        }} apply={(rows) => {
+          if (saving || loading || savingDay) throw Error('Finish saving before staging assignments.');
+          const planned = assignedKeys(rows, trial.sdda_trial_days, trial.trial_format);
+          const scent = new Set(selected);
+          const games = new Set(gamesSelected);
+          let added = 0;
+          for (const {key,game,elite,row} of planned) {
+            if (game) {
+              if (games.has(key) || originalGames.has(key) || gameConfiguration[key]) continue;
+              games.add(key);
+              updateGameConfiguration(key,'sdda_trial_number',row.number);
+              updateGameConfiguration(key,'judge_name',row.judge);
+            } else {
+              const keys = (elite ? ['Amateur'] : SDDA_STREAMS).map(stream => key+'|'+stream);
+              if (keys.some(k=>scent.has(k)||original.has(k)) || scentConfiguration[key]) continue;
+              keys.forEach(k => scent.add(k));
+              updateScentTrialNumber(key,row.number);
+              updateScentJudge(key,row.judge);
+            }
+            added++;
+          }
+          setSelected(scent); setGamesSelected(games);
+          if (added) { try { sessionStorage.removeItem('sdda-listing:'+trial.id); } catch {} }
+          return added+' new offerings staged, '+(planned.length-added)+' already configured or selected and left unchanged. Review the assignments and save offerings before leaving.';
+        }} />}
         <Card><CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between"><div><CardTitle>Trial offering setup</CardTitle><CardDescription>{hasScent && hasGames ? 'Select each Scent level/component and Game offered on each trial day.' : hasGames ? 'Select every SDDA Game offered on each trial day.' : 'Select each level and component offered. Amateur and Working are automatically available on the competitor entry form; Elite has no stream.'}</CardDescription></div><div className="flex flex-wrap gap-2">{hasScent && <><Button type="button" variant="outline" onClick={selectAllOfferings} disabled={selected.size === allOfferingKeys.size}>Select all scent</Button><Button type="button" variant="outline" onClick={clearAllOfferings} disabled={selected.size === 0}>Clear scent</Button></>}{hasGames && <><Button type="button" variant="outline" onClick={() => setGamesSelected(new Set(allGameKeys))} disabled={gamesSelected.size === allGameKeys.size}>Select all Games</Button><Button type="button" variant="outline" onClick={() => setGamesSelected(new Set())} disabled={gamesSelected.size === 0}>Clear Games</Button></>}</div></CardHeader></Card>
         {hasScent && <Card><CardHeader><CardTitle>Scent entry pricing</CardTitle><CardDescription>Trial-level fees used on the entry form, receipts, and in Finances. These are separate from public details and day assignments. A three-component price of $0 uses the individual component price three times.</CardDescription></CardHeader><CardContent className="grid gap-4 sm:grid-cols-3">
           <div><Label htmlFor="component-fee">Per component ($)</Label><Input id="component-fee" inputMode="decimal" className="mt-1 bg-white" value={pricing.componentFee} placeholder="0.00" onChange={(event) => updatePricing('componentFee', event.target.value)} /></div>

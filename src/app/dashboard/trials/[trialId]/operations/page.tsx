@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import HostReview from './HostReview';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { AlertTriangle, CheckCircle2, ClipboardList, RefreshCw } from 'lucide-react';
@@ -30,6 +31,10 @@ const SANCTION_ITEMS = [
   ['rp_notified', 'Registered participants notified'],
   ['supplies_ordered', 'Ribbons and supplies ordered'],
   ['judges_confirmed', 'Judges confirmed'],
+  ['rotation_review', 'Judge rotation and Excellent or Elite qualifications verified'],
+  ['schedule_review', 'Each judge scheduled within eight hours including breaks'],
+  ['public_release_review', 'Public premium release scheduled at least three days after participant notice'],
+  ['order_review', 'Officials and shadow judges first, bitches in season last, running order posted'],
 ] as const;
 const first = <T,>(value: T | T[] | null | undefined): T | null =>
   Array.isArray(value) ? value[0] || null : value || null;
@@ -176,6 +181,7 @@ export default function TrialOperationsPage() {
           </div>
         ) : (
           <>
+            {trial && <HostReview key={trial.id} trial={trial} items={checklist} />}
             <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {statusCards.map(([label, count, path]) => (
                 <Link

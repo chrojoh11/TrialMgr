@@ -1,4 +1,6 @@
 'use client';
+import EventImport from '../EventImport';
+import {calendarDraft} from '@/lib/sdda/eventImport';
 
 import { FormEvent, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -16,6 +18,8 @@ import { isSddaTrialDatePast, type SddaTrialFormat } from '@/lib/sdda/trialSetup
 
 export default function CreateTrialPage() {
   const router = useRouter();
+  const [calendarNumbers,setCalendarNumbers]=useState<Record<string,string>>({});
+  const [listing, setListing] = useState('');
   const [name, setName] = useState('');
   const [hostClub, setHostClub] = useState('');
   const [venue, setVenue] = useState('');
@@ -36,6 +40,14 @@ export default function CreateTrialPage() {
       setSaving(true);
       setError(null);
       const trialId = await createSddaTrial(getSupabaseBrowser(), { name, hostClub, venue, dates, trialFormat });
+      if (Object.keys(calendarNumbers).length) {
+        try { sessionStorage.setItem('sdda-numbers:'+trialId,JSON.stringify(calendarNumbers)); }
+        catch { window.alert('Draft created. Enter trial numbers manually.'); }
+      }
+      if (listing) {
+        try { sessionStorage.setItem('sdda-listing:' + trialId, listing); }
+        catch { window.alert('Draft created. Paste the table again on the draft to stage assignments.'); }
+      }
       router.push(`/dashboard/trials/${trialId}`);
       router.refresh();
     } catch (caught) {
@@ -52,6 +64,25 @@ export default function CreateTrialPage() {
           <h1 className="text-3xl font-bold">Create SDDA Trial</h1>
           <p className="mt-1 text-gray-600">Set up a Scent trial, Games trial, or a Combined event with one-to-four days.</p>
         </div>
+        <EventImport useCalendar={rows=>{
+          const {dates:next,city,numbers}=calendarDraft(rows);
+          if(dates.some(Boolean)&&!window.confirm('Replace the selected dates and pending import?'))return 'Dates unchanged.';
+          setDates(next);setPastDateConfirmed(false);setListing('');setCalendarNumbers(numbers);
+          if(!name.trim())setName('SDDA · '+city+' · '+next[0]);
+          return 'Workbook dates filled. Confirm the host, format and venue. Review default numbers after creating the draft.';
+        }} apply={(rows,matches,text) => {
+          const next = [...new Set(rows.map(row => row.date))].sort();
+          if (next.length > 4) throw Error('A draft supports up to four trial days.');
+          if (dates.some(Boolean) && dates.join() !== next.join() && !window.confirm('Replace the dates and event format in this form?')) return 'Dates unchanged.';
+          const scent = rows.some(row => row.scent.length);
+          const games = rows.some(row => row.games.length);
+          setDates(next); setPastDateConfirmed(false);
+          setTrialFormat(scent && games ? 'combined' : games ? 'games' : 'scent');
+          const city = matches[0]?.city;
+          if (!name.trim() && city && matches.every(m => m.city === city)) setName('SDDA · ' + city + ' · ' + next[0]);
+          setCalendarNumbers({}); setListing(text);
+          return 'Dates and format filled. Confirm the host and venue before creating the draft.';
+        }} />
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         <Card>
           <CardHeader><CardTitle>Trial details</CardTitle><CardDescription>SDDA host and venue information.</CardDescription></CardHeader>

@@ -1,4 +1,5 @@
 'use client';
+import { earlierWaiting, receiptTime } from '@/lib/sdda/hostReview';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
@@ -257,9 +258,7 @@ export default function SddaEntriesPage() {
     return [...groups.values()].map((group) => ({
       ...group,
       items: group.items.sort((a, b) =>
-        String(a.entry.submitted_at || a.entry.created_at).localeCompare(
-          String(b.entry.submitted_at || b.entry.created_at)
-        )
+        receiptTime(a.entry) - receiptTime(b.entry)
       ),
     }));
   }, [entries, trial]);
@@ -288,6 +287,12 @@ export default function SddaEntriesPage() {
   };
 
   const promoteSelection = async (entryId: string, kind: 'scent' | 'game', selectionId: string) => {
+    const queue = waitlistGroups.find(group => group.items.some(item => item.kind === kind && item.selectionId === selectionId));
+    const earlier = queue ? earlierWaiting(queue.items, selectionId) : 0;
+    if (earlier && !window.confirm(
+      'Earlier selections waiting for this offering: ' + earlier +
+      '. Check your published entry policy. Do not prioritize by component count. Continue with this promotion?'
+    )) return;
     try {
       setSavingEntryId(entryId);
       setEntryDecisionError((current) => ({ ...current, [entryId]: '' }));
