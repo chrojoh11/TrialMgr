@@ -1,4 +1,5 @@
 'use client';
+import { entryDeclaration } from '@/lib/sdda/entryDeclaration';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
@@ -1133,8 +1134,7 @@ export default function Page() {
               </Section>}
               <Section title="SDDA entry declaration">
                 <div className="space-y-3 rounded-xl border border-[#bfc8c1] bg-white p-5 text-sm leading-6 text-gray-800">
-                  <p>I certify that I am the owner or authorized agent of the actual owner of the dog entered in this SDDA sanctioned Sporting Detection Trial. I accept full responsibility for all statements made in this entry and for the dog’s participation in this trial. In consideration of the acceptance of this entry I agree to be bound by the rules and regulations of the Sporting Detection Dogs Association and any additional rules and regulations put forth regarding this specific event.</p>
-                  <p>I agree to hold harmless the SDDA, host club, and their agents and employees, for any loss, damage, or injury sustained by spectators or by exhibitors and handlers, or to any of their dogs or property. I agree to assume sole responsibility and agree to indemnify and hold harmless the SDDA, host club, and their agents and employees for loss, accidents or theft and I hold the SDDA, the host and any approved SDDA Judge harmless from any claims, actions or lawsuits resulting from my participation in this event.</p>
+                  {entryDeclaration.map((text) => <p key={text}>{text}</p>)}
                 </div>
                 <p className="mt-3 text-xs text-gray-600">Declaration from the official SDDA Sample Trial Entry Form. The trial’s premium list and current SDDA rules also apply. <a className="font-semibold text-[#294f73] underline" href="https://www.sdda.ca/sdda-forms/" target="_blank" rel="noreferrer">View official SDDA forms</a>.</p>
               </Section>
