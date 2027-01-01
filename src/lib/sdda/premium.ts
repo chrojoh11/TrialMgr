@@ -211,15 +211,64 @@ export function linkedPremium(first: SddaTrialWorkspace, second: SddaTrialWorksp
   const start: Section[] = [heading, online];
   const sections: Section[] = [...start];
   const form: Section[] = [...start, a.form[1], a.form[2]];
+  const same = (left: Section, right: Section) => JSON.stringify(left) === JSON.stringify(right);
+  const isOfferings = (part: SddaTrialWorkspace, h: string) =>
+    part.sdda_trial_days.some((day) => day.trial_date === h);
+  const paperPolicy = (h: string) =>
+    ['Fees and payment (CAD)', 'Cancellations and refunds', 'Entry terms'].includes(h);
+  const gamePrices = (t: SddaTrialWorkspace) => Object.fromEntries(t.sdda_game_offerings.map((g) => [
+    g.game_type, [g.entry_fee_cents, g.feo_allowed ? g.feo_fee_cents : null],
+  ]));
+  const pricesA = gamePrices(first);
+  const pricesB = gamePrices(second);
+  const sharedGames = Object.keys(pricesA).filter((game) =>
+    JSON.stringify(pricesA[game]) === JSON.stringify(pricesB[game]));
+  if (sharedGames.length) {
+    const byPrice = new Map<string, string[]>();
+    for (const game of sharedGames.sort()) {
+      const [regular, feo] = pricesA[game];
+      const price = fee(regular ?? 0) + (feo != null ? ' / FEO ' + fee(feo) : '');
+      byPrice.set(price, [...(byPrice.get(price) || []), game]);
+    }
+    const sharedFees: Section = ['Shared Games fees (CAD)', [...byPrice].map(([price, games]) =>
+      games.join(', ') + ': ' + price)];
+    sections.push(sharedFees);
+    form.splice(start.length, 0, sharedFees);
+  }
+  const offeringRows = (rows: string[]) => rows.map((row) => {
+    const values = row.split('  |  ');
+    if (values.length >= 3 && sharedGames.some((game) => values[1].startsWith(game + ' • '))) {
+      const [game] = values[1].split(' • ');
+      values[1] = game + (pricesA[game][1] != null ? ' • FEO available' : '');
+    }
+    return values.join('  |  ');
+  });
   for (const [i, part] of [a, b].entries()) {
     const trialLabel = labels[i];
-    // Keep each trial's separate dates, officials, offerings, fees and policies.
-    sections.push(...part.sections.filter(([h]) => h !== 'SDDA entry declaration' && h !== fields.waiver)
-      .map(([h, rows]): Section => [trialLabel + ' · ' + h, rows]));
-    form.push(...part.form.slice(3, -1).filter(([h]) => h !== 'Payment' && h !== 'SDDA entry declaration' && h !== fields.waiver)
-      .map(([h, rows]): Section => [trialLabel + ' · ' + h, rows]));
-    for (const [h, rows] of part.sections.filter(([h]) => h === 'Fees and payment (CAD)' || h === 'Cancellations and refunds'))
-      form.push([trialLabel + ' · ' + h, rows]);
+    const trial = i === 0 ? first : second;
+    const other = i === 0 ? b : a;
+    for (const section of part.sections.filter(([h]) => h !== 'SDDA entry declaration' && h !== fields.waiver)) {
+      const [h, rows] = section;
+      if (isOfferings(trial, h)) {
+        const offers = offeringRows(rows);
+        sections.push([trialLabel + ' · Offerings and judges', offers]);
+        form.push([trialLabel + ' · Select runs', offers.map((row) => '[   ]  ' + row)]);
+        continue;
+      }
+      if (section === part.sections[0]) {
+        const sharedContact = same(['', rows], ['', other.sections[0][1]]);
+        if (sharedContact && i === 1) continue;
+        const contact: Section = [sharedContact ? 'Host and secretary' : trialLabel + ' · Host and secretary', rows.slice(2)];
+        sections.push(contact);
+        form.splice(start.length, 0, contact);
+        continue;
+      }
+      const sharedDetails = other.sections.some((candidate) => same(section, candidate));
+      if (sharedDetails && i === 1) continue;
+      const item: Section = [sharedDetails ? h : trialLabel + ' · ' + h, rows];
+      sections.push(item);
+      if (paperPolicy(h) || h.startsWith('Entries •')) form.splice(start.length, 0, item);
+    }
   }
   const common = a.form.filter(([h]) => ['Payment', 'SDDA entry declaration', fields.waiver, 'Signature'].includes(h));
   form.push(...common);

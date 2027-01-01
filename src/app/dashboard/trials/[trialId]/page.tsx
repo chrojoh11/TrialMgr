@@ -85,6 +85,15 @@ export default function SddaTrialWorkspacePage() {
   const [linkedTrialId, setLinkedTrialId] = useState('');
   const [linkingTrial, setLinkingTrial] = useState(false);
   const [sharedLink, setSharedLink] = useState('');
+  const [sharedPrimary, setSharedPrimary] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setSharedPrimary(null);
+    void getSupabaseBrowser().rpc('sdda_managed_shared_entry_primary', { target_id: trialId }).then(({ data }) => {
+      if (active && typeof data === 'string') setSharedPrimary(data);
+    });
+    return () => { active = false; };
+  }, [trialId]);
   async function linkSameDayTrial(primaryId: string) {
     const secondaryId = linkedTrialId.trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(secondaryId)) {
@@ -97,6 +106,7 @@ export default function SddaTrialWorkspacePage() {
     const { error } = await getSupabaseBrowser().rpc('sdda_configure_shared_entry_form', { primary_id: primaryId, secondary_id: secondaryId });
     setLinkingTrial(false);
     if (error) return setError(error.message);
+    setSharedPrimary(primaryId);
     setSharedLink(window.location.origin + '/sdda-entry/' + primaryId + '?shared=1');
   }
   const [workflow, setWorkflow] = useState({ entries: 0, received: 0, accepted: 0, waitlisted: 0, rejected: 0, reactive: 0, runs: 0, ordered: 0, scored: 0, requiredScores: 0, conflicts: 0, outstandingCents: 0 });
@@ -460,14 +470,23 @@ export default function SddaTrialWorkspacePage() {
         <Card><CardHeader><CardTitle>Trial operations</CardTitle><CardDescription>Open every secretary workflow for this trial, including its financial ledger.</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-3">
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/entries`)}><Users className="mr-2 h-4 w-4" />Entries</Button>
           <Button variant="outline" asChild><Link href={`/dashboard/trials/${trial.id}/premium`}><FileText className="mr-2 h-4 w-4" />Premium List</Link></Button>
+          {trial.sdda_trial_days.length === 1 && !sharedPrimary && <Button variant="outline" asChild><Link href={`/dashboard/trials/copy/${trial.id}?linked=1`}>Duplicate as linked trial</Link></Button>}
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/operations`)}>Trial-day Operations</Button>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/team`)}><UserPlus className="mr-2 h-4 w-4" />Trial team</Button>
           {trial.status === 'entries_open' ? <><Button onClick={() => window.open(`/sdda-entry/${trial.id}`, '_blank')}><ExternalLink className="mr-2 h-4 w-4" />Competitor entry form</Button><Button variant="outline" onClick={() => void copyEntryFormLink()}>{entryLinkCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{entryLinkCopied ? 'Link copied' : 'Copy entry form link'}</Button><Button variant="outline" disabled={changingEntryStatus} onClick={() => void changeEntryStatus('entries_closed')}><LockKeyhole className="mr-2 h-4 w-4" />Close entries</Button></> : <Button disabled={changingEntryStatus} onClick={() => void changeEntryStatus('entries_open')}><ExternalLink className="mr-2 h-4 w-4" />Open entries & enable form</Button>}
           <div className="w-full rounded border bg-white p-3">
+            {sharedPrimary ? <>
+              <p className="font-semibold">Linked same-day trials</p>
+              <div className="flex flex-wrap gap-2 py-2">
+                <Button variant="outline" asChild><Link href={`/dashboard/trials/${sharedPrimary}/premium?shared=1`}>Shared premium and paper form</Link></Button>
+                <Button variant="outline" asChild><Link href={`/sdda-entry/${sharedPrimary}?shared=1`} target="_blank">Shared online entry form</Link></Button>
+              </div>
+            </> : <>
             <Label htmlFor="shared-trial-id">Link a second same-day trial</Label>
             <p className="text-sm">Both trials must be owned by you, have the same single date and different SDDA trial numbers. Paste the other trial’s ID from its dashboard address.</p>
             <Input id="shared-trial-id" value={linkedTrialId} onChange={(event) => setLinkedTrialId(event.target.value)} />
             <Button type="button" variant="outline" disabled={linkingTrial} onClick={() => void linkSameDayTrial(trial.id)}>Save shared entry link</Button>
+            </>}
             {sharedLink && <p className="mt-2 break-all"><a className="underline" href={sharedLink} target="_blank" rel="noreferrer">{sharedLink}</a></p>}
           </div>
           <Button variant="outline" onClick={() => location.assign(`/dashboard/trials/${trial.id}/running-order`)}><ListOrdered className="mr-2 h-4 w-4" />Running orders</Button>
