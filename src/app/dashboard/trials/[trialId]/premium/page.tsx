@@ -13,9 +13,13 @@ export default function Page() {
   const shared = useSearchParams().get('shared') === '1';
   const [state, set] = useState<{ trial: SddaTrialWorkspace; other?: SddaTrialWorkspace; url?: string; key: string } | null>(null);
   const [error, fail] = useState('');
+  const [linkedPrimary, setLinkedPrimary] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     const client = getSupabaseBrowser();
+    setLinkedPrimary(null);
+    if (!shared) void client.rpc('sdda_managed_shared_entry_primary', { target_id: trialId })
+      .then(({ data }) => { if (active && typeof data === 'string') setLinkedPrimary(data); });
     const pair = shared ? client.rpc('sdda_public_shared_entry_setup', { primary_id: trialId }) : Promise.resolve({ data: null, error: null });
     Promise.all([getSddaTrialWorkspace(client, trialId), client.auth.getUser(), pair])
       .then(async ([trial, { data }, linked]) => {
@@ -40,7 +44,22 @@ export default function Page() {
         <Link className="text-sm underline" href={'/dashboard/trials/' + trialId}>
           ← Trial setup
         </Link>
-        {!shared && <Link className="ml-4 text-sm underline" href={'/dashboard/trials/' + trialId + '/premium?shared=1'}>Prepare shared premium and paper form</Link>}
+        {!shared && <section aria-label="Same-day linked trials" className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-4">
+          <h2 className="font-semibold">Running two SDDA trials on the same day?</h2>
+          {linkedPrimary ? <>
+            <p className="text-sm">This trial is linked. Use the shared documents to list both trial numbers and give competitors one online entry link.</p>
+            <Button asChild><Link href={'/dashboard/trials/' + linkedPrimary + '/premium?shared=1'}>Open shared premium and paper form</Link></Button>
+          </> : <p className="text-sm">Link your trials in Trial setup first, then return here for the combined documents.</p>}
+          <details open={!linkedPrimary} className="rounded-lg border border-blue-200 bg-white p-3">
+            <summary className="cursor-pointer font-semibold">How to link two trials</summary>
+            <p className="mt-2 text-sm">Both trials must have the same single date, different SDDA trial numbers, and the same owner. A shared form currently supports two trials.</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">
+              <li><strong>If the second trial doesn’t exist:</strong> Open the first trial’s <strong>Trial setup → Trial operations → Duplicate as linked trial</strong>. Enter the new SDDA trial number, then choose <strong>Create linked draft</strong>. TrialDesk links the two automatically.</li>
+              <li><strong>If both trials already exist:</strong> In the first trial, go to <strong>Trial setup → Trial operations → Link a second same-day trial</strong>. Enter the other <strong>SDDA trial number</strong> and choose <strong>Search trials</strong>. Check the matching trial’s name and date, select it if there is more than one match, then choose <strong>Link trials</strong>.</li>
+              <li>From either trial, open <strong>Trial operations → Linked same-day trials → Shared premium and paper form</strong>. Use the shared online link shown there for both trials.</li>
+            </ol>
+          </details>
+        </section>}
         {state?.trial.id === trialId ? (
           <Editor key={state.key} storage={state.key} trial={state.trial} other={state.other} url={state.url} />
         ) : (
@@ -97,6 +116,15 @@ function Editor({ trial, other, url, storage }: { trial: SddaTrialWorkspace; oth
   return (
     <>
       <h1 className="mt-4 font-serif text-3xl">Premium List · {trial.name}{other ? ' / ' + other.name : ''}</h1>
+      {other && url && <section aria-label="How to use the shared forms" className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
+        <h2 className="font-semibold">One premium and entry form for both trial numbers</h2>
+        <ol className="list-decimal space-y-1 pl-5 text-sm">
+          <li>Complete the host details below. Matching details and fees appear once; offerings and judges are listed under each trial number.</li>
+          <li>Use <strong>Premium preview</strong> and <strong>Paper entry form</strong> to review both documents. Then download both together or the paper form by itself.</li>
+          <li>Use the <strong>shared online entry form</strong> for competitors entering either or both trials. Downloading the documents does not publish them or open entries.</li>
+        </ol>
+        <a className="inline-block text-sm font-semibold underline" href={url} target="_blank" rel="noreferrer">Open shared online entry form ↗</a>
+      </section>}
       <p className="text-sm">
         Save judges, fees, dates and policies in trial setup before opening this page. Premium notes
         and review status are saved only in this browser for your account.

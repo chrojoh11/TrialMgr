@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { findLinkableTrials, type LinkableTrial } from '@/lib/sdda/linkedTrialSearch';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Activity, AlertTriangle, Calendar, Check, Circle, CircleDollarSign, ClipboardList, Copy, ExternalLink, FileSpreadsheet, FileText, ListOrdered, LockKeyhole, MapPin, Save, Trophy, UserPlus, Users } from 'lucide-react';
@@ -82,22 +83,75 @@ export default function SddaTrialWorkspacePage() {
   const [changingEntryStatus, setChangingEntryStatus] = useState(false);
   const [changingDayId, setChangingDayId] = useState<string | null>(null);
   const [entryLinkCopied, setEntryLinkCopied] = useState(false);
+  const [trialNumberSearch, setTrialNumberSearch] = useState('');
+  const [searchingTrials, setSearchingTrials] = useState(false);
+  const [linkCandidates, setLinkCandidates] = useState<LinkableTrial[]>([]);
   const [linkedTrialId, setLinkedTrialId] = useState('');
+  const [linkSearchMessage, setLinkSearchMessage] = useState('');
   const [linkingTrial, setLinkingTrial] = useState(false);
   const [sharedLink, setSharedLink] = useState('');
   const [sharedPrimary, setSharedPrimary] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     setSharedPrimary(null);
+    setTrialNumberSearch('');
+    setLinkCandidates([]);
+    setLinkedTrialId('');
+    setLinkSearchMessage('');
+    setSharedLink('');
     void getSupabaseBrowser().rpc('sdda_managed_shared_entry_primary', { target_id: trialId }).then(({ data }) => {
       if (active && typeof data === 'string') setSharedPrimary(data);
     });
     return () => { active = false; };
   }, [trialId]);
+  async function searchSameDayTrials() {
+    const number = trialNumberSearch.trim();
+    setLinkCandidates([]);
+    setLinkedTrialId('');
+    if (!/^[0-9]{1,10}$/.test(number)) {
+      setLinkSearchMessage('Enter the SDDA trial number, for example 3465.');
+      return;
+    }
+    setSearchingTrials(true);
+    setLinkSearchMessage('');
+    try {
+      const client = getSupabaseBrowser();
+      const fields = 'id,name,status,owner_id,sdda_trial_days(trial_date,sdda_trial_number)';
+      const { data: source, error: sourceError } = await client.from('sdda_trials').select(fields).eq('id', trialId).single();
+      if (sourceError || !source) throw new Error(sourceError?.message || 'Could not load this trial.');
+      if (source.sdda_trial_days.length !== 1 || !source.sdda_trial_days[0].sdda_trial_number?.trim()) {
+        setLinkSearchMessage('First save a trial number and a single date for this trial.');
+        return;
+      }
+      if (number === source.sdda_trial_days[0].sdda_trial_number.trim()) {
+        setLinkSearchMessage('Enter the other trial’s number, not this trial’s number.');
+        return;
+      }
+      const { data, error: searchError } = await client.from('sdda_trials')
+        .select(fields).eq('owner_id', source.owner_id).neq('id', source.id);
+      if (searchError) throw new Error(searchError.message);
+      const matches = findLinkableTrials(source, data || [], number);
+      const unlinked = await Promise.all(matches.map(async (candidate) => {
+        const { data: primary, error: linkError } = await client.rpc('sdda_managed_shared_entry_primary', { target_id: candidate.id });
+        if (linkError) throw new Error(linkError.message);
+        return primary ? null : candidate;
+      }));
+      const options = unlinked.filter((item): item is LinkableTrial => item !== null);
+      setLinkCandidates(options);
+      if (options.length === 1) setLinkedTrialId(options[0].id);
+      setLinkSearchMessage(options.length === 0
+        ? 'No unlinked match. Check the number, date and owner of the other trial.'
+        : options.length === 1 ? 'Confirm this is the trial you want to link.' : 'More than one trial matches. Choose the correct one below.');
+    } catch (caught) {
+      setLinkSearchMessage(caught instanceof Error ? caught.message : 'Could not search for trials.');
+    } finally {
+      setSearchingTrials(false);
+    }
+  }
   async function linkSameDayTrial(primaryId: string) {
-    const secondaryId = linkedTrialId.trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(secondaryId)) {
-      setError('Enter the other trial’s ID from its dashboard address.');
+    const secondaryId = linkedTrialId;
+    if (!linkCandidates.some((candidate) => candidate.id === secondaryId)) {
+      setLinkSearchMessage('Search for and choose the other trial first.');
       return;
     }
     setLinkingTrial(true);
@@ -482,10 +536,34 @@ export default function SddaTrialWorkspacePage() {
                 <Button variant="outline" asChild><Link href={`/sdda-entry/${sharedPrimary}?shared=1`} target="_blank">Shared online entry form</Link></Button>
               </div>
             </> : <>
-            <Label htmlFor="shared-trial-id">Link a second same-day trial</Label>
-            <p className="text-sm">Both trials must be owned by you, have the same single date and different SDDA trial numbers. Paste the other trial’s ID from its dashboard address.</p>
-            <Input id="shared-trial-id" value={linkedTrialId} onChange={(event) => setLinkedTrialId(event.target.value)} />
-            <Button type="button" variant="outline" disabled={linkingTrial} onClick={() => void linkSameDayTrial(trial.id)}>Save shared entry link</Button>
+            <Label htmlFor="shared-trial-number">Link a second same-day trial</Label>
+            <p className="text-sm">Enter the other SDDA trial number. Both trials must be owned by you, have the same single date, and have different trial numbers.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Input id="shared-trial-number" aria-label="Other SDDA trial number" className="w-40 bg-white"
+                inputMode="numeric" placeholder="e.g. 3465" value={trialNumberSearch}
+                disabled={searchingTrials || linkingTrial}
+                onChange={(event) => {
+                  setTrialNumberSearch(event.target.value);
+                  setLinkCandidates([]);
+                  setLinkedTrialId('');
+                  setLinkSearchMessage('');
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') { event.preventDefault(); void searchSameDayTrials(); }
+                }} />
+              <Button type="button" variant="outline" disabled={searchingTrials || linkingTrial || !trialNumberSearch.trim()}
+                onClick={() => void searchSameDayTrials()}>{searchingTrials ? 'Searching…' : 'Search trials'}</Button>
+            </div>
+            {linkSearchMessage && <p role="status" className="mt-2 text-sm">{linkSearchMessage}</p>}
+            {linkCandidates.length > 0 && <fieldset className="my-2 space-y-1">
+              <legend className="text-sm font-semibold">Matching trials</legend>
+              {linkCandidates.map((candidate) => <label key={candidate.id} className="flex items-center gap-2 rounded border p-2 text-sm">
+                <input type="radio" name="link-trial-match" checked={linkedTrialId === candidate.id}
+                  disabled={linkingTrial} onChange={() => setLinkedTrialId(candidate.id)} />
+                {candidate.name} · #{candidate.sdda_trial_days[0].sdda_trial_number} · {candidate.sdda_trial_days[0].trial_date}
+              </label>)}
+            </fieldset>}
+            <Button type="button" variant="outline" disabled={linkingTrial || searchingTrials || !linkedTrialId} onClick={() => void linkSameDayTrial(trial.id)}>Link trials</Button>
             </>}
             {sharedLink && <p className="mt-2 break-all"><a className="underline" href={sharedLink} target="_blank" rel="noreferrer">{sharedLink}</a></p>}
           </div>

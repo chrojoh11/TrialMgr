@@ -211,6 +211,9 @@ export function linkedPremium(first: SddaTrialWorkspace, second: SddaTrialWorksp
   const start: Section[] = [heading, online];
   const sections: Section[] = [...start];
   const form: Section[] = [...start, a.form[1], a.form[2]];
+  form[form.length - 1] = ['Select runs and circle FEO where applicable', [
+    'Use one form per dog for either or both trials. Check the runs you want under each SDDA trial number. Do not submit a second entry online if you are sending this paper form.',
+  ]];
   const same = (left: Section, right: Section) => JSON.stringify(left) === JSON.stringify(right);
   const isOfferings = (part: SddaTrialWorkspace, h: string) =>
     part.sdda_trial_days.some((day) => day.trial_date === h);
