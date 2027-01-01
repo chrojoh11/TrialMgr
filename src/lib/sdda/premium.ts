@@ -200,3 +200,29 @@ export function premium(t: SddaTrialWorkspace, n: Notes) {
   }
   return { sections, form, missing: [...missing] };
 }
+
+export function linkedPremium(first: SddaTrialWorkspace, second: SddaTrialWorkspace, notes: Notes, url: string) {
+  const a = premium(first, notes);
+  const b = premium(second, notes);
+  const label = (t: SddaTrialWorkspace) => 'SDDA #' + t.sdda_trial_days[0]?.sdda_trial_number;
+  const labels = [label(first), label(second)];
+  const heading: Section = [first.host_club + ' — ' + labels.join(' and '), [first.venue || '', first.sdda_trial_days[0]?.trial_date || '']];
+  const online: Section = ['Shared online entry form', [url]];
+  const start: Section[] = [heading, online];
+  const sections: Section[] = [...start];
+  const form: Section[] = [...start, a.form[1], a.form[2]];
+  for (const [i, part] of [a, b].entries()) {
+    const trialLabel = labels[i];
+    // Keep each trial's separate dates, officials, offerings, fees and policies.
+    sections.push(...part.sections.filter(([h]) => h !== 'SDDA entry declaration' && h !== fields.waiver)
+      .map(([h, rows]): Section => [trialLabel + ' · ' + h, rows]));
+    form.push(...part.form.slice(3, -1).filter(([h]) => h !== 'Payment' && h !== 'SDDA entry declaration' && h !== fields.waiver)
+      .map(([h, rows]): Section => [trialLabel + ' · ' + h, rows]));
+    for (const [h, rows] of part.sections.filter(([h]) => h === 'Fees and payment (CAD)' || h === 'Cancellations and refunds'))
+      form.push([trialLabel + ' · ' + h, rows]);
+  }
+  const common = a.form.filter(([h]) => ['Payment', 'SDDA entry declaration', fields.waiver, 'Signature'].includes(h));
+  form.push(...common);
+  sections.push(...a.sections.filter(([h]) => h === 'SDDA entry declaration' || h === fields.waiver));
+  return { sections, form, missing: [...new Set([...a.missing.map((m) => labels[0] + ': ' + m), ...b.missing.map((m) => labels[1] + ': ' + m)])] };
+}

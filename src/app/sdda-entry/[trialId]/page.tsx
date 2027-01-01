@@ -27,6 +27,7 @@ type GameOffer = {
   occupied_count?: number;
 };
 type Setup = {
+  timezone?: string;
   name: string;
   host_club: string;
   venue?: string;
@@ -112,6 +113,11 @@ export default function Page() {
   const secretaryEntryId = searchParams.get('secretaryEntry') || '';
   const secretaryNew = searchParams.get('secretaryNew') === '1';
   const [setup, setSetup] = useState<Setup>();
+  const shared = searchParams.get('shared') === '1' && !entryCode && !secretaryEntryId && !secretaryNew;
+  const [sharedTrials, setSharedTrials] = useState<Array<{ trial_id: string; trial_number: string; setup: Setup | null }>>([]);
+  const [sharedReceipt, setSharedReceipt] = useState<Array<{ trial_id: string; confirmation_code: string; receipt_token: string; reserved_count: number; waitlisted_count: number }>>([]);
+  const forDay = (id: string) => sharedTrials.find((trial) => trial.setup?.days.some((day) => day.id === id));
+  const dayLabel = (id: string) => forDay(id) ? 'Trial #' + forDay(id)!.trial_number : 'Day ' + (setup?.days.find((day) => day.id === id)?.day_number ?? '?');
   const [entryTiming, setEntryTiming] = useState<EntryTiming>();
   const [clock, setClock] = useState(() => Date.now());
   const [form, setForm] = useState(empty);
@@ -155,12 +161,36 @@ export default function Page() {
   }, [entryTiming, clock]);
   useEffect(() => {
     const client = getSupabaseBrowser();
+    if (shared) {
+      let cancelled = false;
+      void client.rpc('sdda_public_shared_entry_setup', { primary_id: trialId }).then(({ data, error }) => {
+        if (cancelled) return;
+        const trials = (data || []) as typeof sharedTrials;
+        const open = trials.flatMap((trial) => trial.setup?.days.some((day) => day.entries_open) ? [trial.setup] : []);
+        if (error || trials.length !== 2 || !open.length) {
+          setError(error?.message || 'This shared form is not accepting entries.');
+          return;
+        }
+        setSharedTrials(trials);
+        setSetup({
+          ...open[0], name: open[0].host_club + ' — Trials ' + trials.map((trial) => trial.trial_number).join(' and '),
+          trial_format: 'combined',
+          entry_phase: open.every((trial) => trial.entry_phase === 'registered_only') ? 'registered_only' : 'general',
+          volunteer_section_enabled: open.some((trial) => trial.volunteer_section_enabled),
+          volunteer_tasks: [...new Set(open.flatMap((trial) => trial.volunteer_section_enabled ? trial.volunteer_tasks || [] : []))],
+          days: open.flatMap((trial) => trial.days),
+          offerings: open.flatMap((trial) => trial.offerings),
+          game_offerings: open.flatMap((trial) => trial.game_offerings),
+        });
+      });
+      return () => { cancelled = true; };
+    }
     if (secretaryEntryId || secretaryNew) {
       if (secretaryNew) {
         void client
           .from('sdda_trials')
           .select(
-            'name,host_club,venue,trial_format,secretary_name,secretary_email,secretary_phone,payment_instructions,cancellation_policy,additional_entry_terms,volunteer_section_enabled,volunteer_tasks,scent_component_fee_cents,scent_three_component_fee_cents,elite_fee_cents,sdda_trial_days(id,day_number,trial_date,entries_open,judge_name),sdda_trial_offerings(id,trial_day_id,level,component,stream,feo_allowed,judge_name,capacity),sdda_game_offerings(id,trial_day_id,game_type,entry_fee_cents,feo_fee_cents,feo_allowed,judge_name,capacity)'
+            'name,host_club,venue,timezone,entry_open_at,general_entry_open_at,entry_close_at,trial_format,secretary_name,secretary_email,secretary_phone,payment_instructions,cancellation_policy,additional_entry_terms,volunteer_section_enabled,volunteer_tasks,scent_component_fee_cents,scent_three_component_fee_cents,elite_fee_cents,sdda_trial_days(id,day_number,trial_date,entries_open,judge_name),sdda_trial_offerings(id,trial_day_id,level,component,stream,feo_allowed,judge_name,capacity),sdda_game_offerings(id,trial_day_id,game_type,entry_fee_cents,feo_fee_cents,feo_allowed,judge_name,capacity)'
           )
           .eq('id', trialId)
           .single()
@@ -180,7 +210,7 @@ export default function Page() {
         client
           .from('sdda_trials')
           .select(
-            'name,host_club,venue,trial_format,secretary_name,secretary_email,secretary_phone,payment_instructions,cancellation_policy,additional_entry_terms,volunteer_section_enabled,volunteer_tasks,scent_component_fee_cents,scent_three_component_fee_cents,elite_fee_cents,sdda_trial_days(id,day_number,trial_date,entries_open,judge_name),sdda_trial_offerings(id,trial_day_id,level,component,stream,feo_allowed,judge_name,capacity),sdda_game_offerings(id,trial_day_id,game_type,entry_fee_cents,feo_fee_cents,feo_allowed,judge_name,capacity)'
+            'name,host_club,venue,timezone,entry_open_at,general_entry_open_at,entry_close_at,trial_format,secretary_name,secretary_email,secretary_phone,payment_instructions,cancellation_policy,additional_entry_terms,volunteer_section_enabled,volunteer_tasks,scent_component_fee_cents,scent_three_component_fee_cents,elite_fee_cents,sdda_trial_days(id,day_number,trial_date,entries_open,judge_name),sdda_trial_offerings(id,trial_day_id,level,component,stream,feo_allowed,judge_name,capacity),sdda_game_offerings(id,trial_day_id,game_type,entry_fee_cents,feo_fee_cents,feo_allowed,judge_name,capacity)'
           )
           .eq('id', trialId)
           .single(),
@@ -227,7 +257,7 @@ export default function Page() {
     });
     // The identifiers are fixed for the lifetime of this entry page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trialId, secretaryEntryId, secretaryNew, entryCode, receiptToken]);
+  }, [trialId, secretaryEntryId, secretaryNew, entryCode, receiptToken, shared]);
 
   function hydrateEdit(
     data: EditData,
@@ -341,25 +371,7 @@ export default function Page() {
     }
     return [...grouped.values()];
   }, [setup]);
-  const configuredGameFeesCents = useMemo(() => (setup?.game_offerings || [])
-    .filter((game) => gameChosen.has(game.id))
-    .reduce((total, game) => total + ((gameEntryType[game.id] || 'Regular') === 'FEO' ? game.feo_fee_cents : game.entry_fee_cents), 0), [setup, gameChosen, gameEntryType]);
-  const configuredScentFeesCents = useMemo(() => {
-    if (!setup) return 0;
-    const groups = new Map<string, Choice[]>();
-    for (const choice of choices.filter((item) => chosen.has(item.key))) {
-      const key = `${choice.trial_day_id}|${choice.level}`;
-      groups.set(key, [...(groups.get(key) || []), choice]);
-    }
-    let total = 0;
-    for (const selected of groups.values()) {
-      if (selected[0]?.level === 'Elite') total += setup.elite_fee_cents || 0;
-      else if (selected.length === 3 && setup.scent_three_component_fee_cents > 0) total += setup.scent_three_component_fee_cents;
-      else total += selected.length * (setup.scent_component_fee_cents || 0);
-    }
-    return total;
-  }, [setup, choices, chosen]);
-  const configuredEntryFeesCents = configuredScentFeesCents + configuredGameFeesCents;
+  // Fee estimates are built independently for each trial/day below.
   const feeBreakdown = useMemo(() => {
     if (!setup) return [] as Array<{ label: string; amountCents: number }>;
     const lines: Array<{ label: string; amountCents: number }> = [];
@@ -370,28 +382,28 @@ export default function Page() {
     }
     for (const selected of scentGroups.values()) {
       const first = selected[0];
-      const day = setup.days.find((item) => item.id === first.trial_day_id)?.day_number || '?';
-      const packagePrice = first.level !== 'Elite' && selected.length === 3 && setup.scent_three_component_fee_cents > 0;
+      const pricing = forDay(first.trial_day_id)?.setup ?? setup;
+      const packagePrice = first.level !== 'Elite' && selected.length === 3 && pricing.scent_three_component_fee_cents > 0;
       const amountCents = first.level === 'Elite'
-        ? setup.elite_fee_cents || 0
+        ? pricing.elite_fee_cents || 0
         : packagePrice
-          ? setup.scent_three_component_fee_cents
-          : selected.length * (setup.scent_component_fee_cents || 0);
+          ? pricing.scent_three_component_fee_cents
+          : selected.length * (pricing.scent_component_fee_cents || 0);
       lines.push({
-        label: `Day ${day} ${first.level} Scent — ${first.level === 'Elite' ? 'per dog' : packagePrice ? 'all 3 components' : `${selected.length} component${selected.length === 1 ? '' : 's'}`}`,
+        label: `${dayLabel(first.trial_day_id)} ${first.level} Scent — ${first.level === 'Elite' ? 'per dog' : packagePrice ? 'all 3 components' : `${selected.length} component${selected.length === 1 ? '' : 's'}`}`,
         amountCents,
       });
     }
     for (const game of setup.game_offerings.filter((item) => gameChosen.has(item.id))) {
-      const day = setup.days.find((item) => item.id === game.trial_day_id)?.day_number || '?';
       const entryType = gameEntryType[game.id] || 'Regular';
       lines.push({
-        label: `Day ${day} ${game.game_type} — ${entryType}`,
+        label: `${dayLabel(game.trial_day_id)} ${game.game_type} — ${entryType}`,
         amountCents: entryType === 'FEO' ? game.feo_fee_cents : game.entry_fee_cents,
       });
     }
     return lines;
-  }, [setup, choices, chosen, gameChosen, gameEntryType]);
+  }, [setup, sharedTrials, choices, chosen, gameChosen, gameEntryType]);
+  const configuredEntryFeesCents = feeBreakdown.reduce((sum, line) => sum + line.amountCents, 0);
   const money = (cents: number) => new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(cents / 100);
   const set = (key: string, value: string | boolean | number) => setForm((v) => ({ ...v, [key]: value }));
   const toggleVolunteerPreference = (task: string) => setForm((current) => ({
@@ -473,6 +485,7 @@ export default function Page() {
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (step !== 4 || busy) return;
     setError('');
     const selected = choices.filter((c) => chosen.has(c.key));
     const unavailable = selected.find(
@@ -508,6 +521,27 @@ export default function Page() {
       game_runs,
     };
     const client = getSupabaseBrowser();
+    if (shared) {
+      const submissions: Record<string, typeof submission> = {};
+      for (const trial of sharedTrials) {
+        if (!trial.setup) continue;
+        const scentIds = new Set(trial.setup.offerings.map((offering) => offering.id));
+        const gameIds = new Set(trial.setup.game_offerings.map((offering) => offering.id));
+        const scent = runs.filter((run) => scentIds.has(run.offering_id));
+        const games = game_runs.filter((run) => gameIds.has(run.offering_id));
+        if (scent.length || games.length) submissions[trial.trial_id] = {
+          ...submission, runs: scent, game_runs: games,
+          volunteer_preferences: submission.volunteer_preferences.filter((task) =>
+            trial.setup?.volunteer_section_enabled && trial.setup.volunteer_tasks?.includes(task)),
+        };
+      }
+      const response = await client.rpc('sdda_submit_shared_entry', { primary_id: trialId, submissions });
+      setBusy(false);
+      if (response.error) return setError(response.error.message);
+      setSharedReceipt(response.data as typeof sharedReceipt);
+      window.scrollTo(0, 0);
+      return;
+    }
     const { data, error } = secretaryEntryId
       ? await client.rpc('sdda_update_entry_as_secretary', {
           target_entry_id: secretaryEntryId,
@@ -580,14 +614,14 @@ export default function Page() {
       .filter((c) => chosen.has(c.key))
       .map(
         (c) =>
-          `Day ${setup.days.find((d) => d.id === c.trial_day_id)?.day_number || '?'} - ${c.level} - ${c.component}${c.level === 'Elite' ? '' : ` - ${runStream[c.key] || 'Amateur'}`}${runGroup[c.key] === 'FEO' ? ' - FEO' : ''}`
+          `${dayLabel(c.trial_day_id)} - ${c.level} - ${c.component}${c.level === 'Elite' ? '' : ` - ${runStream[c.key] || 'Amateur'}`}${runGroup[c.key] === 'FEO' ? ' - FEO' : ''}`
       );
     selections.push(
       ...setup.game_offerings
         .filter((g) => gameChosen.has(g.id))
         .map(
           (g) =>
-            `Day ${setup.days.find((d) => d.id === g.trial_day_id)?.day_number || '?'} - ${g.game_type}${g.game_type === 'Aerial' ? ` - ${aerialDivision[g.id] || 'category pending'}` : ''} - ${gameEntryType[g.id] || 'Regular'}${g.game_type === 'Team' ? ` - Partner: ${teamPartner[g.id]}` : ''}`
+            `${dayLabel(g.trial_day_id)} - ${g.game_type}${g.game_type === 'Aerial' ? ` - ${aerialDivision[g.id] || 'category pending'}` : ''} - ${gameEntryType[g.id] || 'Regular'}${g.game_type === 'Team' ? ` - Partner: ${teamPartner[g.id]}` : ''}`
         )
     );
     if (form.volunteer_preferences.length) {
@@ -663,6 +697,22 @@ export default function Page() {
     const closed = availability === 'closed';
     return <Shell title={entryTiming.name} subtitle={`${entryTiming.host_club}${entryTiming.venue ? ` • ${entryTiming.venue}` : ''}`}><section className={`${box} text-center`}><h2 className="font-serif text-3xl text-[#294f73]">{closed ? 'Online entries are closed' : upcoming ? 'Entries have not opened yet' : 'Online entries are not available'}</h2>{upcoming ? <><p className="mt-3 text-sm text-[#64748b]">Registered-participant entries open in</p><p className="mt-2 text-4xl font-bold tabular-nums text-[#17324d]">{formatCountdown(remaining)}</p><p className="mt-3 text-sm text-[#64748b]">{formatTrialTime(entryTiming.entry_open_at!, entryTiming.timezone)}</p>{entryTiming.general_entry_open_at && <p className="mt-2 text-sm text-[#64748b]">General entries open {formatTrialTime(entryTiming.general_entry_open_at, entryTiming.timezone)}</p>}</> : <p className="mt-3 text-[#64748b]">{closed ? 'This trial is no longer accepting online entries. Contact the trial secretary if a correction is required.' : 'The secretary has not made this entry form publicly available. Please check the premium list or contact the trial secretary.'}</p>}<button type="button" className="mt-6 rounded-lg bg-[#294f73] px-5 py-3 font-bold text-white" onClick={() => window.location.reload()}>Check entry availability</button></section></Shell>;
   }
+  if (sharedReceipt.length) return <Shell title="Entries received" subtitle={setup?.name}>
+    <section className={box}>
+      <p>Receipt is not acceptance. Keep the confirmation and private edit link for each trial.</p>
+      {sharedReceipt.map((item) => {
+        const trial = sharedTrials.find((candidate) => candidate.trial_id === item.trial_id);
+        const selections = selectionLabels().filter((label) => label.startsWith('Trial #' + trial?.trial_number + ' '));
+        return <div key={item.trial_id} className="my-4 rounded border bg-white p-4">
+          <h2 className="font-bold">Trial #{trial?.trial_number} · {item.confirmation_code}</h2>
+          <p>{item.reserved_count ?? 0} reserved · {item.waitlisted_count ?? 0} waitlisted</p>
+          <ul>{selections.map((label) => <li key={label}>{label}</li>)}</ul>
+          {item.receipt_token && <a className="underline print:hidden" href={`/sdda-entry/${item.trial_id}?code=${encodeURIComponent(item.confirmation_code)}&token=${encodeURIComponent(item.receipt_token)}`}>Open private receipt / edit entry</a>}
+        </div>;
+      })}
+      <button type="button" className="underline print:hidden" onClick={() => window.print()}>Print / save receipt PDF</button>
+    </section>
+  </Shell>;
   if (receipt)
     return (
       <Shell title="Entry received" subtitle={setup?.name}>
@@ -760,6 +810,14 @@ export default function Page() {
       title={setup?.name || 'SDDA trial entry'}
       subtitle={setup && `${setup.host_club}${setup.venue ? ` • ${setup.venue}` : ''}`}
     >
+      {setup?.timezone && (setup.general_entry_open_at || setup.entry_close_at) && (
+        <section className="mb-4 rounded-lg border bg-white p-3 text-sm">
+          <strong>Entry times at the trial venue</strong>
+          {setup.entry_open_at && <p>Registered Participants open {formatTrialTime(setup.entry_open_at,setup.timezone)}</p>}
+          {setup.general_entry_open_at && <p>General entries open {formatTrialTime(setup.general_entry_open_at,setup.timezone)}</p>}
+          {setup.entry_close_at && <p>Entries close {formatTrialTime(setup.entry_close_at,setup.timezone)}</p>}
+        </section>
+      )}
       <div className="mb-4 grid grid-cols-4 gap-2 text-center text-xs font-bold">
         {['Competitor & dog', 'Runs', 'Policies', 'Review'].map((x, i) => (
           <div
@@ -793,7 +851,7 @@ export default function Page() {
               </p>
             </section>
           )}
-          {!editing && !secretaryEntryId && !secretaryNew && !entryCode && (
+          {!shared && !editing && !secretaryEntryId && !secretaryNew && !entryCode && (
             <form className={`${box} mb-4`} onSubmit={lookupExistingEntry}>
               <h2 className="font-serif text-2xl text-[#294f73]">Already entered this trial?</h2>
               <p className="mt-1 text-sm text-[#64748b]">
@@ -932,7 +990,7 @@ export default function Page() {
               {setup.days.map((d) => (
                 <div className="mb-7" key={d.id}>
                   <h3 className="border-b pb-2 font-serif text-2xl">
-                    Day {d.day_number} · {d.trial_date}{!d.entries_open && <span className="ml-3 rounded-full border border-slate-300 bg-slate-100 px-3 py-1 align-middle font-sans text-xs font-bold uppercase text-slate-600">Entries closed</span>}
+                    {dayLabel(d.id)} · {d.trial_date}{!d.entries_open && <span className="ml-3 rounded-full border border-slate-300 bg-slate-100 px-3 py-1 align-middle font-sans text-xs font-bold uppercase text-slate-600">Entries closed</span>}
                   </h3>
                   {!d.entries_open && <p className="mt-3 rounded-md border border-slate-300 bg-slate-50 p-3 text-sm text-slate-700">The secretary has closed this trial day. Existing selections remain on previously submitted entries, but new selections are unavailable.</p>}
                   {choices.some((c) => c.trial_day_id === d.id) && (
@@ -1138,26 +1196,22 @@ export default function Page() {
                 </div>
                 <p className="mt-3 text-xs text-gray-600">Declaration from the official SDDA Sample Trial Entry Form. The trial’s premium list and current SDDA rules also apply. <a className="font-semibold text-[#294f73] underline" href="https://www.sdda.ca/sdda-forms/" target="_blank" rel="noreferrer">View official SDDA forms</a>.</p>
               </Section>
-              {setup.additional_entry_terms?.trim() && <Section title="Additional host acknowledgement">
-                <div className="whitespace-pre-wrap rounded-xl border border-[#bfc8c1] bg-white p-5 text-sm leading-6 text-gray-800">{setup.additional_entry_terms}</div>
-                <p className="mt-2 text-xs text-gray-600">These trial-specific terms are provided by the host and are covered by the acknowledgement below.</p>
-              </Section>}
               <Section title="Payment and cancellation">
-                <p className="whitespace-pre-wrap">
-                  {setup.payment_instructions ||
-                    'Do not pay until the secretary confirms your entry and provides payment instructions.'}
-                </p>
-                <p className="mt-3 whitespace-pre-wrap">
-                  {setup.cancellation_policy ||
-                    'Entries are subject to the premium list cancellation policy.'}
-                </p>
+                {(shared ? sharedTrials.filter((part) => part.setup).map((part) => ({ title: 'Trial #' + part.trial_number, settings: part.setup! })) : [{ title: '', settings: setup }]).map(({ title, settings }) => (
+                  <div key={title} className="mb-4 space-y-2">
+                    {title && <h3 className="font-bold">{title}</h3>}
+                    <p className="whitespace-pre-wrap">{settings.payment_instructions || 'Do not pay until the secretary confirms your entry and provides payment instructions.'}</p>
+                    <p className="whitespace-pre-wrap">{settings.cancellation_policy || 'Entries are subject to the premium list cancellation policy.'}</p>
+                    {settings.additional_entry_terms?.trim() && <p className="whitespace-pre-wrap">{settings.additional_entry_terms}</p>}
+                  </div>
+                ))}
                 <label className="mt-5 flex gap-3 rounded-xl border border-[#d4b778] bg-[#fff5d8] p-4">
                   <input
                     type="checkbox"
                     checked={form.waiver_accepted}
                     onChange={(e) => set('waiver_accepted', e.target.checked)}
                   />
-                  <span><b>I have read and agree to the SDDA entry declaration displayed above.</b> I also reviewed my entry and agree to this trial’s payment, cancellation, and any additional host terms displayed above. *</span>
+                  <span><b>I have read and agree to the SDDA entry declaration displayed above.</b> I also reviewed my entry and agree to the payment, cancellation, and any additional host terms displayed above. *</span>
                 </label>
               </Section>
             </div>
@@ -1183,7 +1237,7 @@ export default function Page() {
                   .filter((c) => chosen.has(c.key))
                   .map((c) => (
                     <div className="rounded-lg border bg-white p-3" key={c.key}>
-                      Day {setup.days.find((d) => d.id === c.trial_day_id)?.day_number} · {c.level}{' '}
+                      {dayLabel(c.trial_day_id)} · {c.level}{' '}
                       · {c.component}
                       {c.level === 'Elite' ? '' : ` · ${runStream[c.key] || 'Amateur'}`}
                       {runGroup[c.key] === 'FEO' && <> · <b>FEO</b></>}
@@ -1194,7 +1248,7 @@ export default function Page() {
                   .filter((g) => gameChosen.has(g.id))
                   .map((g) => (
                     <div className="rounded-lg border bg-white p-3" key={g.id}>
-                      Day {setup.days.find((d) => d.id === g.trial_day_id)?.day_number} ·{' '}
+                      {dayLabel(g.trial_day_id)} ·{' '}
                       {g.game_type} · <b>{gameEntryType[g.id] || 'Regular'}</b>
                       {g.game_type === 'Aerial' && ` · ${aerialDivision[g.id]}`}
                       {g.game_type === 'Team' && ` · Partner: ${teamPartner[g.id]}`}
@@ -1220,12 +1274,15 @@ export default function Page() {
               <button
                 type="button"
                 className="rounded-lg bg-[#294f73] px-5 py-3 font-bold text-white"
+                key="continue"
                 onClick={advance}
               >
                 Continue
               </button>
             ) : (
               <button
+                key="submit"
+                type="submit"
                 disabled={busy}
                 className="rounded-lg bg-[#294f73] px-5 py-3 font-bold text-white"
               >

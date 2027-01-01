@@ -1,24 +1,31 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import MainLayout from '@/components/layout/mainLayout';
 import { Button } from '@/components/ui/button';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { getSddaTrialWorkspace, type SddaTrialWorkspace } from '@/lib/sdda/trialRepository';
-import { extras, fields, premium, webLink, type Notes } from '@/lib/sdda/premium';
+import { extras, fields, premium, linkedPremium, webLink, type Notes } from '@/lib/sdda/premium';
 
 export default function Page() {
   const { trialId } = useParams<{ trialId: string }>();
-  const [state, set] = useState<{ trial: SddaTrialWorkspace; key: string } | null>(null);
+  const shared = useSearchParams().get('shared') === '1';
+  const [state, set] = useState<{ trial: SddaTrialWorkspace; other?: SddaTrialWorkspace; url?: string; key: string } | null>(null);
   const [error, fail] = useState('');
   useEffect(() => {
     let active = true;
     const client = getSupabaseBrowser();
-    Promise.all([getSddaTrialWorkspace(client, trialId), client.auth.getUser()])
-      .then(([trial, { data }]) => {
+    const pair = shared ? client.rpc('sdda_public_shared_entry_setup', { primary_id: trialId }) : Promise.resolve({ data: null, error: null });
+    Promise.all([getSddaTrialWorkspace(client, trialId), client.auth.getUser(), pair])
+      .then(async ([trial, { data }, linked]) => {
+        if (linked.error) throw linked.error;
+        const second = (linked.data as Array<{ trial_id: string }> | null)?.find((part) => part.trial_id !== trialId);
+        if (shared && !second) throw Error('Link two same-day trials with different SDDA numbers before preparing a shared premium.');
+        const other = second ? await getSddaTrialWorkspace(client, second.trial_id) : undefined;
+        const url = other ? window.location.origin + '/sdda-entry/' + trialId + '?shared=1' : undefined;
         if (!data.user) throw Error('Please sign in again.');
-        if (active) set({ trial, key: 'sdda:premium:1:' + data.user.id + ':' + trialId });
+        if (active) set({ trial, other, url, key: 'sdda:premium:1:' + data.user.id + ':' + trialId + (other ? ':' + other.id : '') });
       })
       .catch((e) => {
         if (active) fail(e.message);
@@ -26,15 +33,16 @@ export default function Page() {
     return () => {
       active = false;
     };
-  }, [trialId]);
+  }, [trialId, shared]);
   return (
     <MainLayout title="Premium List">
       <div className="mx-auto max-w-6xl space-y-5 p-4">
         <Link className="text-sm underline" href={'/dashboard/trials/' + trialId}>
           ← Trial setup
         </Link>
+        {!shared && <Link className="ml-4 text-sm underline" href={'/dashboard/trials/' + trialId + '/premium?shared=1'}>Prepare shared premium and paper form</Link>}
         {state?.trial.id === trialId ? (
-          <Editor key={state.key} storage={state.key} trial={state.trial} />
+          <Editor key={state.key} storage={state.key} trial={state.trial} other={state.other} url={state.url} />
         ) : (
           error || 'Loading premium…'
         )}
@@ -42,7 +50,7 @@ export default function Page() {
     </MainLayout>
   );
 }
-function Editor({ trial, storage }: { trial: SddaTrialWorkspace; storage: string }) {
+function Editor({ trial, other, url, storage }: { trial: SddaTrialWorkspace; other?: SddaTrialWorkspace; url?: string; storage: string }) {
   const [initial] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem(storage) || '{}') || {};
@@ -54,7 +62,7 @@ function Editor({ trial, storage }: { trial: SddaTrialWorkspace; storage: string
   const [saved, save] = useState(initial.ready || '');
   const [message, status] = useState(initial.error || '');
   const [paper, toggle] = useState(false);
-  const data = premium(trial, notes);
+  const data = other && url ? linkedPremium(trial, other, notes, url) : premium(trial, notes);
   const snapshot = JSON.stringify(data);
   const ready = !data.missing.length && saved === snapshot;
   function persist(mark: boolean) {
@@ -88,7 +96,7 @@ function Editor({ trial, storage }: { trial: SddaTrialWorkspace; storage: string
   }
   return (
     <>
-      <h1 className="mt-4 font-serif text-3xl">Premium List · {trial.name}</h1>
+      <h1 className="mt-4 font-serif text-3xl">Premium List · {trial.name}{other ? ' / ' + other.name : ''}</h1>
       <p className="text-sm">
         Save judges, fees, dates and policies in trial setup before opening this page. Premium notes
         and review status are saved only in this browser for your account.

@@ -189,7 +189,13 @@ export function Sidebar({ className = '', isMobileOpen = false, onCloseMobile }:
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-semibold ${active ? 'bg-[#e5edf5] text-[#294f73]' : 'text-[#334155] hover:bg-white'}`}
                   >
                     <Calendar className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{trial.name}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate" title={trial.name}>{trial.name}</span>
+                      <span className="block text-xs font-normal text-slate-600">
+                        {[...new Set(trial.sdda_trial_days.map((day) => day.sdda_trial_number).filter(Boolean))].map((number) => '#' + number).join(', ') || 'SDDA number pending'}
+                        {trial.sdda_trial_days[0]?.trial_date ? ' · ' + [...trial.sdda_trial_days].sort((a, b) => a.day_number - b.day_number)[0].trial_date : ''}
+                      </span>
+                    </span>
                     {open ? (
                       <ChevronDown className="h-4 w-4 shrink-0" />
                     ) : (

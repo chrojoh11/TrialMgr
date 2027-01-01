@@ -25,7 +25,7 @@ export interface SddaTrialSummary {
   status: SddaTrialStatus;
   created_at: string;
   trial_format: SddaTrialFormat;
-  sdda_trial_days: Array<{ day_number: number; trial_date: string }>;
+  sdda_trial_days: Array<{ day_number: number; trial_date: string; sdda_trial_number?: string | null }>;
 }
 
 export async function listActiveSddaJudges(client: SupabaseClient): Promise<SddaJudge[]> {
@@ -203,7 +203,7 @@ export async function listSddaTrials(client: SupabaseClient): Promise<SddaTrialS
   const { data, error } = await client
     .from('sdda_trials')
     .select(
-      'id,name,host_club,venue,status,created_at,trial_format,sdda_trial_days(day_number,trial_date)'
+      'id,name,host_club,venue,status,created_at,trial_format,sdda_trial_days(day_number,trial_date,sdda_trial_number)'
     )
     .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
