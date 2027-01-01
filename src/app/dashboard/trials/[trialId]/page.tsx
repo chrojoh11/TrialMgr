@@ -120,7 +120,7 @@ export default function SddaTrialWorkspacePage() {
       const { data: source, error: sourceError } = await client.from('sdda_trials').select(fields).eq('id', trialId).single();
       if (sourceError || !source) throw new Error(sourceError?.message || 'Could not load this trial.');
       if (source.sdda_trial_days.length !== 1 || !source.sdda_trial_days[0].sdda_trial_number?.trim()) {
-        setLinkSearchMessage('First save a trial number and a single date for this trial.');
+        setLinkSearchMessage('Before searching, save both a single trial date and an SDDA trial number for the trial you are on. In Trial setup, enter them under Day details and click Save day details. Then come back and search for the second trial.');
         return;
       }
       if (number === source.sdda_trial_days[0].sdda_trial_number.trim()) {
